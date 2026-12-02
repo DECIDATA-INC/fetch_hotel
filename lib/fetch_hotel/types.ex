@@ -61,12 +61,18 @@ defmodule FetchHotel.Hotel do
 end
 
 defmodule FetchHotel.Metadata do
-  @moduledoc "What the page says about the search itself: the stay and the currency."
+  @moduledoc """
+  What the page says about the search itself: the stay and the currency.
+  `offset` is where this page starts; `next_offset` is the one to ask for the
+  next page, `nil` when this page was the last.
+  """
   @type t :: %__MODULE__{
           check_in: Date.t() | nil,
           check_out: Date.t() | nil,
           currency: String.t() | nil,
-          link: String.t() | nil
+          link: String.t() | nil,
+          offset: non_neg_integer(),
+          next_offset: non_neg_integer() | nil
         }
-  defstruct [:check_in, :check_out, :currency, :link]
+  defstruct [:check_in, :check_out, :currency, :link, :next_offset, offset: 0]
 end

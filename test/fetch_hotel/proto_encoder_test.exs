@@ -29,6 +29,30 @@ defmodule FetchHotel.ProtoEncoderTest do
     assert bin =~ <<24, 3>>
   end
 
+  # Captured from Google Hotels' own "next page" (Itajaí SC, Dec 2026): the
+  # results from the 19th on.
+  test "encodes the qs Google Hotels uses for the next page" do
+    assert ProtoEncoder.encode_qs(18) == "EgRDQkk9OA0"
+  end
+
+  test "qs offsets above 127 are varints" do
+    bin = Base.url_decode64!(ProtoEncoder.encode_qs(200), padding: false)
+    <<0x12, len, inner::binary-size(len), 0x38, 0x0D>> = bin
+    assert Base.decode64!(inner) == <<0x08, 0xC8, 0x01>>
+  end
+
+  # The hotel-class filter is field 5 of ts, as Google Hotels sends it for
+  # "4 stars" + "5 stars": {5: {1: {2: [4, 5]}}}.
+  test "hotel classes go into field 5 of ts" do
+    sem = ProtoEncoder.encode_ts(~D[2026-12-20], ~D[2026-12-21], 1)
+    com = ProtoEncoder.encode_ts(~D[2026-12-20], ~D[2026-12-21], 1, [4, 5])
+
+    assert Base.url_decode64!(com, padding: false) ==
+             Base.url_decode64!(sem, padding: false) <> <<0x2A, 6, 0x0A, 4, 0x12, 2, 4, 5>>
+
+    assert ProtoEncoder.encode_ts(~D[2026-12-20], ~D[2026-12-21], 1, []) == sem
+  end
+
   test "check-out must be after check-in" do
     assert_raise ArgumentError, fn ->
       ProtoEncoder.encode_ts(~D[2026-12-15], ~D[2026-12-15], 1)

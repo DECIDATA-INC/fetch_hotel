@@ -60,7 +60,7 @@ The price is the **public** nightly price that booking sites show — a referenc
 ```elixir
 def deps do
   [
-    {:fetch_hotel, github: "DECIDATA-INC/fetch_hotel", tag: "v0.2.0"}
+    {:fetch_hotel, github: "DECIDATA-INC/fetch_hotel", tag: "v0.3.0"}
   ]
 end
 ```
@@ -101,6 +101,7 @@ Adding the state to the city ("Itabaiana SE", not "Itabaiana") avoids towns with
 | `:check_in` | `Date.t()` | yes | |
 | `:check_out` | `Date.t()` | yes | Must be after `check_in`, otherwise `{:error, :invalid_dates}` without any request |
 | `:adults` | `pos_integer()` | no | Default `1`. Prices are per night for the room Google matches to the party |
+| `:hotel_classes` | `[2..5]` | no | Google's own "Hotel class" filter (stars): only those come back, on every page. Outside `2..5`: `{:error, :invalid_hotel_classes}` without any request |
 
 ### Options
 
@@ -109,11 +110,21 @@ Adding the state to the city ("Itabaiana SE", not "Itabaiana") avoids towns with
 | `:language` | `"en"` | BCP 47 tag, sent as `hl` and `Accept-Language`; also picks the search wording |
 | `:currency` | `"USD"` | ISO 4217 code, sent as `curr` |
 | `:country` | `nil` | ISO 3166-1 alpha-2 point of sale, sent as `gl`. Without it Google infers the market from the caller's IP, so a server abroad gets another market's prices converted to `:currency` |
+| `:offset` | `0` | Where the page starts (0-based). Pass the previous page's `next_offset` to get the next one. Negative: `{:error, :invalid_offset}` |
 | `:req_options` | `[]` | Merged into the Req request: a proxy (`connect_options`), retries, `plug: {Req.Test, ...}` in tests |
 
 ## Result
 
-`{:ok, {%FetchHotel.Metadata{}, [%FetchHotel.Hotel{}]}}`, hotels in the order Google shows them (about 20 per search).
+`{:ok, {%FetchHotel.Metadata{}, [%FetchHotel.Hotel{}]}}`, hotels in the order Google shows them (about 20 per page).
+
+### Pages
+
+```elixir
+{:ok, {%{next_offset: next}, first}} = FetchHotel.get_hotels(query, opts)
+{:ok, {_meta, second}} = FetchHotel.get_hotels(query, [offset: next] ++ opts)
+```
+
+`next_offset` is `nil` when the page was the last one. Google's ranking shifts a little between requests, so a hotel may come on two pages: dedupe by `id` when joining them. Each page is one request; see [Rate limiting](#rate-limiting) before walking many.
 
 ### `FetchHotel.Hotel`
 
@@ -156,13 +167,17 @@ In the Garanhuns fixture, 5 of the 13 priced properties name their source (mostl
 |-------|-------|
 | `check_in`, `check_out` | The stay as the page reports it — check it against the query |
 | `currency` | |
-| `link` | The same search on Google, for a person to double-check |
+| `link` | The same search on Google (with the class filter), for a person to double-check |
+| `offset` | Where this page starts |
+| `next_offset` | The `:offset` for the next page, or `nil` on the last one |
 
 ## Errors
 
 | Error | Meaning |
 |-------|---------|
 | `{:error, :invalid_dates}` | `check_out` is not after `check_in`; no request was made |
+| `{:error, :invalid_hotel_classes}` | A class outside `2..5`; no request was made |
+| `{:error, :invalid_offset}` | A negative or non-integer `:offset`; no request was made |
 | `{:error, {:http_status, 429}}` | Google rate-limited the IP (see [Rate limiting](#rate-limiting)) |
 | `{:error, {:http_status, status}}` | Any other non-200 response |
 | `{:error, :data_block_not_found}` | The page came without the data block: a consent/"Verifying…" page, or Google changed the page |
@@ -202,11 +217,14 @@ Google rate-limits bursts from one IP: after dozens of searches in a row it redi
                   2: check_out
                   3: nights }
              6: {2: 0} } }
+   5: { 1: { 2: [4, 5] } }      ...only with :hotel_classes...
    ```
 
    Decoded from a real Google Hotels URL; the test suite asserts the encoder reproduces it byte for byte.
 
-2. **`FetchHotel.Client`** GETs `https://www.google.com/travel/search` with `q`, `ts`, `hl`, `curr` and `gl`. The page is server-rendered: no JavaScript is needed.
+   The next page is the `qs` parameter, also decoded from Google's own "next" button: `{2: base64({1: offset}), 7: 13}` (`ProtoEncoder.encode_qs/1`). Google steps by 18.
+
+2. **`FetchHotel.Client`** GETs `https://www.google.com/travel/search` with `q`, `ts`, `hl`, `curr`, `gl` and, past the first page, `qs`. The page is server-rendered: no JavaScript is needed.
 
 3. **`FetchHotel.Parser`** extracts `AF_initDataCallback({key: 'ds:0', ... data: [...]})` and collects every property record — the lists under the map key `"397419284"` — by walking the payload, so a wrapper that moves does not break it. Record indices:
 
@@ -235,7 +253,7 @@ mix test                      # offline, against real pages in test/fixtures
 mix test --only integration   # one live request to Google
 ```
 
-`test/fixtures/` holds real pages trimmed to the `ds:0` script (Garanhuns-PE, many prices; Itabaiana-SE, few prices). To refresh one:
+`test/fixtures/` holds real pages trimmed to the `ds:0` script (Garanhuns-PE, many prices; Itabaiana-SE, few prices; Itajaí-SC with only 4 and 5 stars, a short last page). To refresh one:
 
 ```bash
 TS=$(mix run -e 'IO.puts FetchHotel.ProtoEncoder.encode_ts(~D[2026-12-15], ~D[2026-12-16], 2)')
@@ -258,7 +276,7 @@ Symptoms: `{:error, :data_block_not_found}` for every city, or hotels with all f
 - Undocumented page: it can change without notice (see above).
 - Public prices only; no negotiated or corporate rates, no availability guarantee.
 - One price per property (the lowest shown). Its source is named only on some records; the full per-site list (Booking, Agoda, …) lives on the property page, not on the results page.
-- About 20 properties per search (Google's first page); no pagination yet.
+- About 20 properties per page; more pages are more requests (and more chance of a 429).
 - No children in the party yet (`ts` field 2 is always `0` children).
 
 ## Versioning

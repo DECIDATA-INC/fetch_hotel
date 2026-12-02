@@ -12,13 +12,22 @@ defmodule FetchHotel.ProtoEncoder do
                      2: check_out
                      3: nights }
                 6: {2: 0} } }
+      5: { 1: { 2: [4, 5] } }        ...only with a hotel-class filter...
+
+  And the `qs` parameter of the next results page (also from a real URL):
+
+      2: base64({1: offset})
+      7: 13
   """
 
   @adult 3
 
-  @doc "The `ts` value for `adults` guests from `check_in` to `check_out`."
-  @spec encode_ts(Date.t(), Date.t(), pos_integer()) :: String.t()
-  def encode_ts(%Date{} = check_in, %Date{} = check_out, adults)
+  @doc """
+  The `ts` value for `adults` guests from `check_in` to `check_out`.
+  `hotel_classes` (stars, 2..5) adds Google's "Hotel class" filter.
+  """
+  @spec encode_ts(Date.t(), Date.t(), pos_integer(), [2..5]) :: String.t()
+  def encode_ts(%Date{} = check_in, %Date{} = check_out, adults, hotel_classes \\ [])
       when is_integer(adults) and adults > 0 do
     nights = Date.diff(check_out, check_in)
 
@@ -46,9 +55,29 @@ defmodule FetchHotel.ProtoEncoder do
         )
       ])
 
-    [varint_field(1, 1), field(2, message(guests)), field(3, stay)]
+    [varint_field(1, 1), field(2, message(guests)), field(3, stay), class_filter(hotel_classes)]
     |> IO.iodata_to_binary()
     |> Base.url_encode64(padding: false)
+  end
+
+  @doc """
+  The `qs` value that asks for the results from `offset` on (0-based; Google
+  Hotels' own pages step by 18).
+  """
+  @spec encode_qs(non_neg_integer()) :: String.t()
+  def encode_qs(offset) when is_integer(offset) and offset >= 0 do
+    inner = varint_field(1, offset) |> IO.iodata_to_binary() |> Base.encode64()
+
+    [field(2, inner), varint_field(7, 13)]
+    |> IO.iodata_to_binary()
+    |> Base.url_encode64(padding: false)
+  end
+
+  defp class_filter([]), do: []
+
+  defp class_filter(classes) do
+    packed = classes |> Enum.sort() |> Enum.uniq() |> Enum.map(&varint/1) |> IO.iodata_to_binary()
+    field(5, message(field(1, message(field(2, packed)))))
   end
 
   defp date(%Date{year: y, month: m, day: d}),

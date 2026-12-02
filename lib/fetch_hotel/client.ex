@@ -21,14 +21,23 @@ defmodule FetchHotel.Client do
   another market's prices converted to `currency` (same reason as in
   `FetchFlight.Client`).
 
-  `req_options` are merged into the request (proxy, `plug: {Req.Test, ...}`).
+  `req_options` are merged into the request (proxy, `plug: {Req.Test, ...}`);
+  `extra_params` go along with the query (the page's `qs`).
 
   Returns `{:ok, html_body}` or `{:error, reason}`.
   """
-  def fetch(q, ts, language \\ "en", currency \\ "USD", country \\ nil, req_options \\ []) do
+  def fetch(
+        q,
+        ts,
+        language \\ "en",
+        currency \\ "USD",
+        country \\ nil,
+        req_options \\ [],
+        extra_params \\ []
+      ) do
     options =
       [
-        params: request_params(q, ts, language, currency, country),
+        params: request_params(q, ts, language, currency, country) ++ extra_params,
         headers: request_headers(language)
       ]
       |> Keyword.merge(req_options)

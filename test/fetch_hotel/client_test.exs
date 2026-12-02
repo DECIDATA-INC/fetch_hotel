@@ -22,6 +22,18 @@ defmodule FetchHotel.ClientTest do
              )
   end
 
+  test "extra params (the page's qs) go along" do
+    Req.Test.stub(ClientQs, fn conn ->
+      assert conn.query_params["qs"] == "EgRDQkk9OA0"
+      Plug.Conn.send_resp(conn, 200, "ok")
+    end)
+
+    assert {:ok, "ok"} =
+             Client.fetch("q", "TS", "en", "USD", nil, [plug: {Req.Test, ClientQs}],
+               qs: "EgRDQkk9OA0"
+             )
+  end
+
   test "non-200 is {:http_status, status}" do
     Req.Test.stub(ClientErr, &Plug.Conn.send_resp(&1, 429, "slow down"))
 
